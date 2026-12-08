@@ -10,7 +10,7 @@ import (
 	"os"
 )
 
-const version = "0.19.2"
+const version = "0.19.3"
 
 func main() {
 	cmd := "daemon"
