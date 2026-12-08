@@ -60,7 +60,8 @@ func contentText(raw json.RawMessage) string {
 
 // transcriptDetail is what a transcript gives us for one notification.
 type transcriptDetail struct {
-	Title         string // session title (summary entry, else first prompt)
+	Title         string // derived title: AI title, else summary, else first prompt
+	CustomTitle   string // the user's /rename — wins over every derived title
 	LastUser      string // most recent user request, for summary context
 	LastAssistant string // Claude's final message = its report of the work
 	Branch        string // git branch the session was on (last entry wins)
@@ -110,14 +111,16 @@ func transcriptInfo(path string) transcriptDetail {
 	firstTS := tail.firstTS
 
 	firstUser := tail.firstUser
+	var head []byte
 	if offset > 0 {
 		// Titles, the first prompt, and the session start time live at the
 		// head of the file.
 		firstUser = ""
 		if _, err := f.Seek(0, io.SeekStart); err == nil {
-			head := make([]byte, 64*1024)
+			head = make([]byte, 64*1024)
 			n, _ := io.ReadFull(f, head)
-			headLines := bytes.Split(head[:n], []byte("\n"))
+			head = head[:n]
+			headLines := bytes.Split(head, []byte("\n"))
 			if len(headLines) > 1 {
 				headLines = headLines[:len(headLines)-1] // last line may be partial
 			}
@@ -128,6 +131,12 @@ func transcriptInfo(path string) transcriptDetail {
 			firstUser = hs.firstUser
 			firstTS = hs.firstTS
 		}
+	}
+	d.CustomTitle = oneLine(explicitTitle(path, data, head))
+	if ai := jsonStr(data, "aiTitle", true); ai != "" {
+		d.Title = oneLine(ai)
+	} else if ai := jsonStr(head, "aiTitle", true); ai != "" {
+		d.Title = oneLine(ai)
 	}
 	if d.Title == "" {
 		d.Title = condense(firstUser, 60)
@@ -197,9 +206,31 @@ func scanLines(lines [][]byte) scanResult {
 	return r
 }
 
-// sessionName returns the session's name from ~/.claude/sessions when the
-// user set it explicitly (nameSource != "derived"; derived names are just
-// directory-based like "personal-53").
+// explicitTitle is the user's /rename: the latest customTitle entry in the
+// transcript (tail first, then head), else the custom-title.json some
+// front ends keep beside it. Notifications and the cleaner both use it,
+// so a renamed session reads the same everywhere.
+func explicitTitle(path string, tail, head []byte) string {
+	if t := jsonStr(tail, "customTitle", true); t != "" {
+		return t
+	}
+	if t := jsonStr(head, "customTitle", true); t != "" {
+		return t
+	}
+	if d, err := os.ReadFile(filepath.Join(strings.TrimSuffix(path, ".jsonl"), "custom-title.json")); err == nil {
+		var o struct {
+			CustomTitle string `json:"customTitle"`
+		}
+		_ = json.Unmarshal(d, &o)
+		return o.CustomTitle
+	}
+	return ""
+}
+
+// sessionName returns the session's name from a config dir's sessions/
+// when the user set it explicitly (nameSource != "derived"; derived names
+// are just directory-based like "personal-53"). Every config dir counts:
+// a second account (~/.claude-r2) keeps its own pid files.
 func sessionName(sessionID string) string {
 	if sessionID == "" {
 		return ""
@@ -208,31 +239,50 @@ func sessionName(sessionID string) string {
 	if err != nil {
 		return ""
 	}
-	entries, err := os.ReadDir(filepath.Join(home, ".claude", "sessions"))
-	if err != nil {
-		return ""
-	}
-	for _, ent := range entries {
-		if !strings.HasSuffix(ent.Name(), ".json") {
-			continue
-		}
-		data, err := os.ReadFile(filepath.Join(home, ".claude", "sessions", ent.Name()))
-		if err != nil || len(data) > 64*1024 {
-			continue
-		}
-		var s struct {
-			SessionID  string `json:"sessionId"`
-			Name       string `json:"name"`
-			NameSource string `json:"nameSource"`
-		}
-		if json.Unmarshal(data, &s) != nil {
-			continue
-		}
-		if s.SessionID == sessionID && s.Name != "" && s.NameSource != "derived" {
-			return s.Name
+	for _, root := range cleanerRoots(home, os.Getenv) {
+		dir := filepath.Join(root, "sessions")
+		entries, _ := os.ReadDir(dir)
+		for _, ent := range entries {
+			if !strings.HasSuffix(ent.Name(), ".json") {
+				continue
+			}
+			data, err := os.ReadFile(filepath.Join(dir, ent.Name()))
+			if err != nil || len(data) > 64*1024 {
+				continue
+			}
+			var s struct {
+				SessionID  string `json:"sessionId"`
+				Name       string `json:"name"`
+				NameSource string `json:"nameSource"`
+			}
+			if json.Unmarshal(data, &s) != nil {
+				continue
+			}
+			if s.SessionID == sessionID && s.Name != "" && s.NameSource != "derived" {
+				return s.Name
+			}
 		}
 	}
 	return ""
+}
+
+// sessionTitle is what a Claude session is called, most explicit first:
+// the user's /rename, a name set on the session, the VSCode tab title,
+// then what the transcript derives. ideBundle is the IDE the title came
+// from, for click-to-focus.
+func sessionTitle(sessionID string, info transcriptDetail) (title, ideBundle string) {
+	title = info.Title
+	vs, bundle := vscodeTitle(sessionID)
+	if vs != "" {
+		title = vs
+	}
+	if n := sessionName(sessionID); n != "" {
+		title = n
+	}
+	if info.CustomTitle != "" {
+		title = info.CustomTitle
+	}
+	return title, bundle
 }
 
 func clip(s string, max int) string {

@@ -97,19 +97,7 @@ func readTranscriptMeta(path string) transcriptMeta {
 		n, _ = f.ReadAt(tail, st.Size()-tailN)
 		tail = tail[:n]
 	}
-	title := jsonStr(tail, "customTitle", true)
-	if title == "" {
-		title = jsonStr(head, "customTitle", true)
-	}
-	if title == "" {
-		if d, err := os.ReadFile(filepath.Join(strings.TrimSuffix(path, ".jsonl"), "custom-title.json")); err == nil {
-			var o struct {
-				CustomTitle string `json:"customTitle"`
-			}
-			_ = json.Unmarshal(d, &o)
-			title = o.CustomTitle
-		}
-	}
+	title := explicitTitle(path, tail, head)
 	m.prompt = firstPrompt(head)
 	for _, alt := range []string{jsonStr(tail, "aiTitle", true), jsonStr(tail, "summary", true), m.prompt} {
 		if title == "" {

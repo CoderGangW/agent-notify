@@ -126,19 +126,11 @@ func runHook() {
 	}
 
 	info := transcriptInfo(in.TranscriptPath)
-	title := info.Title
-	vsTitle, activate := vscodeTitle(in.SessionID)
-	if vsTitle != "" {
-		title = vsTitle
-	}
+	title, activate := sessionTitle(in.SessionID, info)
 	// No IDE match: the hook inherits the hosting app's bundle id from the
 	// terminal Claude Code runs in, which is exactly what a click should focus.
 	if activate == "" && runtime.GOOS == "darwin" {
 		activate = os.Getenv("__CFBundleIdentifier")
-	}
-	// An explicitly user-set session name beats anything derived.
-	if n := sessionName(in.SessionID); n != "" {
-		title = n
 	}
 
 	ev := Event{
@@ -212,13 +204,7 @@ func claudeLiveUpdate(in hookInput, hostBundle string, mux muxRef) (sessionUpdat
 		// once per user message, so it can afford the same title
 		// resolution the notifications use
 		pInfo := transcriptInfo(in.TranscriptPath)
-		pTitle := pInfo.Title
-		if vs, _ := vscodeTitle(in.SessionID); vs != "" {
-			pTitle = vs
-		}
-		if n := sessionName(in.SessionID); n != "" {
-			pTitle = n
-		}
+		pTitle, _ := sessionTitle(in.SessionID, pInfo)
 		return sessionUpdate{
 			SessionID: in.SessionID, CWD: in.CWD, Kind: "prompt",
 			Prompt: cleanPrompt(in.Prompt), Activate: hostBundle,

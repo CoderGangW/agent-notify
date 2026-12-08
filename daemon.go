@@ -201,6 +201,7 @@ func runDaemon() {
 	go firstRunSetup() // double-clicked .app installs its own hooks
 	go upgradeOpencodePlugin()
 	go s.autoUpdateLoop()
+	go s.titleRefreshLoop()
 	// after an in-window update the daemon respawns: bring the window back
 	if stamp := dataPath("reopen"); stamp != "" {
 		if _, err := os.Stat(stamp); err == nil {

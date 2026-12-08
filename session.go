@@ -1,7 +1,10 @@
 package main
 
 import (
+	"os"
+	"path/filepath"
 	"sort"
+	"strings"
 	"time"
 )
 
@@ -79,6 +82,9 @@ func (s *daemonState) applySessionUpdate(u sessionUpdate) {
 	}
 	if u.Title != "" {
 		info.Title = u.Title
+		if info.Source == "claude" {
+			s.retitleEventsLocked(u.SessionID, u.Title)
+		}
 	}
 	if u.Branch != "" {
 		info.Branch = u.Branch
@@ -143,4 +149,103 @@ func (s *daemonState) sessionListLocked() []sessionInfo {
 		return out[i].LastSeen.After(out[j].LastSeen)
 	})
 	return out
+}
+
+// retitleEventsLocked gives a Claude session's earlier events its current
+// name: a renamed session should read the same in the feed as in the live
+// list. Claude only — other agents' event titles are per-turn prompts, not
+// a session name. Caller holds mu.
+func (s *daemonState) retitleEventsLocked(sid, title string) {
+	for i := range s.events {
+		if s.events[i].SessionID == sid && evSource(s.events[i]) == "claude" {
+			s.events[i].Title = title
+		}
+	}
+}
+
+// titleSeen is what refreshIdleTitles last resolved a session from.
+type titleSeen struct {
+	path string
+	mod  time.Time
+}
+
+// titleRefreshLoop picks up renames of idle Claude sessions. Hooks report
+// a title only on prompt / turn end, so a /rename made while a session
+// waits would otherwise show the old name until its next turn.
+func (s *daemonState) titleRefreshLoop() {
+	known := map[string]titleSeen{}
+	for {
+		time.Sleep(10 * time.Second)
+		s.refreshIdleTitles(known)
+	}
+}
+
+// refreshIdleTitles re-resolves idle/waiting Claude sessions whose
+// transcript (or custom-title.json) changed since last time. Busy
+// sessions are skipped: their transcript changes every second and the
+// turn-end hook brings the title anyway.
+func (s *daemonState) refreshIdleTitles(known map[string]titleSeen) {
+	s.mu.Lock()
+	var ids []string
+	for id, info := range s.sessions {
+		if info.Source == "claude" && (info.State == "idle" || info.State == "waiting") {
+			ids = append(ids, id)
+		}
+	}
+	s.mu.Unlock()
+	live := map[string]bool{}
+	for _, id := range ids {
+		live[id] = true
+		k := known[id]
+		if k.path == "" {
+			if k.path = findClaudeTranscript(id); k.path == "" {
+				continue
+			}
+		}
+		mod := latestMod(k.path, filepath.Join(strings.TrimSuffix(k.path, ".jsonl"), "custom-title.json"))
+		if mod.Equal(k.mod) {
+			continue
+		}
+		k.mod = mod
+		known[id] = k
+		title, _ := sessionTitle(id, transcriptInfo(k.path))
+		if title == "" {
+			continue
+		}
+		s.mu.Lock()
+		if info := s.sessions[id]; info != nil && info.Title != title {
+			info.Title = title
+			s.retitleEventsLocked(id, title)
+		}
+		s.mu.Unlock()
+	}
+	for id := range known {
+		if !live[id] {
+			delete(known, id)
+		}
+	}
+}
+
+// findClaudeTranscript locates a session's transcript under any config dir.
+func findClaudeTranscript(sid string) string {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return ""
+	}
+	for _, g := range claudeRootGroups(cleanerRoots(home, os.Getenv)) {
+		if m, _ := filepath.Glob(filepath.Join(g[0], "projects", "*", sid+".jsonl")); len(m) > 0 {
+			return m[0]
+		}
+	}
+	return ""
+}
+
+func latestMod(paths ...string) time.Time {
+	var t time.Time
+	for _, p := range paths {
+		if st, err := os.Stat(p); err == nil && st.ModTime().After(t) {
+			t = st.ModTime()
+		}
+	}
+	return t
 }
