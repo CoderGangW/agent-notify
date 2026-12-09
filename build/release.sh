@@ -29,10 +29,16 @@ sed -i '' "s/\"$CUR\"/\"$VERSION\"/g" build/winres/winres.json
 # swallows the whole file and ships an empty release body.
 BODY=$(awk 'BEGIN{c=0} /<!--/{c=1} c==0{print} /-->/{c=0}' "$NOTES")
 [ -n "$(echo "$BODY" | tr -d '[:space:]-')" ] || { echo "release body came out empty" >&2; exit 1; }
+# which file to take, linked to this tag's assets. The asset names stay
+# fixed: installed apps' updaters, install.sh/ps1 and the README look
+# them up by name.
+DL=$(sed "s|{{TAG}}|$TAG|g" release_notes/DOWNLOAD.md)
 git add -A && git commit -m "release: $TAG"
 git tag -m "$TAG" "$TAG"
 git push origin main "$TAG"
-gh release create "$TAG" --title "$TAG" --notes "$BODY"
+gh release create "$TAG" --title "$TAG" --notes "$DL
+
+$BODY"
 
 ./build/release-macos.sh "$TAG"
 
