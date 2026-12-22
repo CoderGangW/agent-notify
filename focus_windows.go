@@ -33,6 +33,9 @@ func windowsToastNotify(ev Event, title, subtitle, body string) bool {
 		Body:  body,
 		Icon:  toastIconPath(),
 	}
+	if ev.Kind != "done" { // tell "needs you" from "done" by ear
+		n.Audio = toast.Reminder
+	}
 	if ev.SessionID != "" {
 		n.ActivationType = toast.Protocol
 		n.ActivationArguments = "agent-notify:focus?session=" + url.QueryEscape(ev.SessionID)

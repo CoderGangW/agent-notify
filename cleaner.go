@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -56,6 +57,9 @@ type cleanerSession struct {
 	Pinned   bool          `json:"pinned"`
 	Excluded string        `json:"excluded,omitempty"` // exclusion folder covering this session
 	Resume   []string      `json:"resume,omitempty"`   // argv that reopens it in a terminal
+	Model    string        `json:"model,omitempty"`    // model of its last reply (Claude)
+	Pref     *modelPref    `json:"pref,omitempty"`     // model/effort the user picked for it
+	PrefWait string        `json:"prefWait,omitempty"` // running: where that pick stands (sessionmodel.go)
 
 	// the scanner told running from not (pid file, writer lock), so the
 	// hook-based guess isn't needed
@@ -175,7 +179,8 @@ func oneLine(s string) string { return strings.Join(strings.Fields(s), " ") }
 
 type transcriptMeta struct {
 	id, title, prompt, cwd, source, started string
-	empty                                   bool // the agent marks it as never used
+	model                                   string // of the last reply (Claude)
+	empty                                   bool   // the agent marks it as never used
 }
 
 // Metadata cache, per agent: 800 Claude sessions are ~700MB of JSONL, so
@@ -241,6 +246,10 @@ func cleanerScan(agent, home string, env func(string) string, cfg config, live m
 		it.Excluded = excludingFolder(cfg.CleanerExcluded, it.Project)
 		if a.resume != nil && !it.Orphan && it.CWD != "" && cleanerID.MatchString(it.SID) {
 			it.Resume = a.resume(*it)
+			if p, ok := cfg.SessionModels[it.SID]; ok && agent == "claude" {
+				it.Pref = &p
+				it.Resume = append(it.Resume, p.flags()...)
+			}
 		}
 		cleaner.last[it.ID] = *it
 	}
@@ -274,6 +283,9 @@ func cleanerDelete(items []cleanerSession, permanent bool, home string, trash fu
 	fail := func(p string, err error) { errs = append(errs, p+": "+err.Error()) }
 	byAgent := map[string][]cleanerSession{}
 	for _, it := range items {
+		if it.Agent == "claude" && cleanerID.MatchString(it.SID) {
+			_ = os.Remove(filepath.Join(dataDirFor(home), "model-backups", it.SID+".jsonl")) // a deleted conversation leaves no copy
+		}
 		for _, f := range it.Files {
 			var err error
 			if permanent {
@@ -679,10 +691,30 @@ func (s *daemonState) cleanerRoutes(mux *http.ServeMux) {
 		if a := agentByID(agent); a != nil {
 			name = a.Name
 		}
+		sessions := cleanerScan(agent, home, os.Getenv, cfg, s.liveSessionIDs())
+		projects := map[string]modelPref{} // folders with a default of their own
+		versions := map[string][]string{}
+		if agent == "claude" {
+			for name := range modelIDs {
+				versions[name] = modelVersions(name)
+			}
+			seen := map[string]bool{}
+			for i := range sessions {
+				it := &sessions[i]
+				it.PrefWait = s.modelStateOf(*it)
+				if it.CWD == "" || seen[it.CWD] {
+					continue
+				}
+				seen[it.CWD] = true
+				if p := projectModel(it.CWD); p != (modelPref{}) {
+					projects[it.CWD] = p
+				}
+			}
+		}
 		writeJSON(w, map[string]any{
 			"agent": agent, "name": name, "notice": notice,
-			"can":      map[string]bool{"rename": a.rename != nil, "detail": a.detail != nil},
-			"sessions": cleanerScan(agent, home, os.Getenv, cfg, s.liveSessionIDs()),
+			"can":      map[string]bool{"rename": a.rename != nil, "detail": a.detail != nil, "model": agent == "claude"},
+			"sessions": sessions, "projectModels": projects, "modelVersions": versions,
 			"prefs": map[string]any{
 				"excluded": cfg.CleanerExcluded, "hideExcluded": cfg.CleanerHideExcluded,
 				"oldDays": cfg.cleanerOldDays(), "largeMB": cfg.cleanerLargeMB(),
@@ -782,6 +814,36 @@ func (s *daemonState) cleanerRoutes(mux *http.ServeMux) {
 		}
 		http.NotFound(w, r)
 	})
+	// model/effort for some sessions, and with project set also as that
+	// folder's default for new ones (Claude only)
+	mux.HandleFunc("/api/cleaner/model", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			IDs     []string `json:"ids"`
+			Project string   `json:"project"`
+			modelPref
+		}
+		if !decode(w, r, &req) {
+			return
+		}
+		if !req.valid() || (req.Project != "" && !knownProject(req.Project)) {
+			http.Error(w, "bad request", http.StatusBadRequest)
+			return
+		}
+		if req.Project != "" {
+			if err := setProjectModel(req.Project, req.modelPref); err != nil {
+				http.Error(w, err.Error(), http.StatusConflict)
+				return
+			}
+		}
+		var items []cleanerSession
+		for _, it := range cleanerScan("claude", home, os.Getenv, loadConfig(), s.liveSessionIDs()) {
+			if !it.Orphan && slices.Contains(req.IDs, it.ID) {
+				items = append(items, it)
+			}
+		}
+		writeJSON(w, map[string]int{"set": len(items), "later": s.setSessionModels(items, req.modelPref)})
+		go s.settleModels()
+	})
 	mux.HandleFunc("/api/cleaner/detail", func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
 			ID  string `json:"id"`
@@ -816,6 +878,9 @@ func (s *daemonState) cleanerRoutes(mux *http.ServeMux) {
 		if err := resumeInTerminal(it.CWD, it.Resume); err != nil {
 			http.Error(w, err.Error(), http.StatusConflict)
 			return
+		}
+		if it.Pref != nil {
+			s.setModelState(it.SID, modelApplied) // it starts with the flags
 		}
 		w.WriteHeader(http.StatusNoContent)
 	})

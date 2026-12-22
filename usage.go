@@ -3,10 +3,14 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"encoding/csv"
 	"encoding/json"
+	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"sync"
 	"time"
 )
@@ -16,6 +20,9 @@ type statPoint struct {
 	T   string `json:"t"` // "2006-01-02T15" | "2006-01-02" | "2006-01"
 	In  int64  `json:"in"`
 	Out int64  `json:"out"`
+	// daily points only: finished turns and their total time (alerts.go)
+	Turns   int64 `json:"turns,omitempty"`
+	TurnSec int64 `json:"turnSec,omitempty"`
 }
 
 type statsReport struct {
@@ -159,6 +166,9 @@ func (u *usageScanner) stats() statsReport {
 		}
 		r.Hourly = append(r.Hourly, *p)
 	}
+	turnsMu.Lock()
+	turns := loadTurns()
+	turnsMu.Unlock()
 	for i := 29; i >= 0; i-- {
 		day := now.AddDate(0, 0, -i).Format("2006-01-02")
 		p := hist[day]
@@ -167,6 +177,7 @@ func (u *usageScanner) stats() statsReport {
 		}
 		q := *p
 		q.T = day
+		q.Turns, q.TurnSec = turns[day].N, turns[day].Sec
 		r.Daily = append(r.Daily, q)
 	}
 	monthly := map[string]*statPoint{}
@@ -326,4 +337,33 @@ func parseUsageFile(path string, since time.Time) []usageEntry {
 		})
 	}
 	return out
+}
+
+// exportStats writes the usage history: --csv has one row per day of the
+// last 30, --json the hourly, daily and monthly series in one document.
+func exportStats(w io.Writer, format string) error {
+	r := usage.stats()
+	switch format {
+	case "--json":
+		enc := json.NewEncoder(w)
+		enc.SetIndent("", "  ")
+		return enc.Encode(r)
+	case "--csv":
+		cw := csv.NewWriter(w)
+		_ = cw.Write([]string{"date", "input_tokens", "output_tokens", "tasks", "avg_task_seconds"})
+		for _, p := range r.Daily {
+			avg := int64(0)
+			if p.Turns > 0 {
+				avg = p.TurnSec / p.Turns
+			}
+			row := []string{p.T}
+			for _, n := range []int64{p.In, p.Out, p.Turns, avg} {
+				row = append(row, strconv.FormatInt(n, 10))
+			}
+			_ = cw.Write(row)
+		}
+		cw.Flush()
+		return cw.Error()
+	}
+	return fmt.Errorf("unknown format %q (use --csv or --json)", format)
 }

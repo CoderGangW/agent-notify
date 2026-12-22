@@ -160,7 +160,30 @@
     </div>
     <div class="set-row" id="row-traybadge">
       <div><span data-i18n="set.traybadge">메뉴바 알림 칩</span><small data-i18n="set.traybadge.d"></small></div>
-      <button class="switch" id="sw-traybadge"></button>
+      <div class="dd" id="dd-traybadge"></div>
+    </div>
+    <div class="set-row set-col">
+      <div><span data-i18n="set.quiet"></span><small data-i18n="set.quiet.d"></small></div>
+      <span class="set-times"><input class="set-in" id="in-quiet-from" type="time"/>–<input class="set-in" id="in-quiet-to" type="time"/></span>
+    </div>
+    <div class="set-row">
+      <div><span data-i18n="set.nag"></span><small data-i18n="set.nag.d"></small></div>
+      <div class="dd" id="dd-nag"></div>
+    </div>
+    <div class="set-row">
+      <div><span data-i18n="set.limits"></span><small data-i18n="set.limits.d"></small></div>
+      <button class="switch" id="sw-limits"></button>
+    </div>
+    <div class="set-row set-col">
+      <div><span data-i18n="set.ntfy"></span><small data-i18n="set.ntfy.d"></small></div>
+      <div class="set-line">
+        <input class="set-in" id="in-ntfy" type="url" placeholder="https://ntfy.sh/…" spellcheck="false" autocomplete="off"/>
+        <button class="fix-btn" id="ntfy-test" data-i18n="set.ntfy.test"></button>
+      </div>
+    </div>
+    <div class="set-row">
+      <div><span data-i18n="set.ntfyBody"></span><small data-i18n="set.ntfyBody.d"></small></div>
+      <button class="switch" id="sw-ntfybody"></button>
     </div>
     <div class="set-row">
       <div><span data-i18n="set.live">실시간 세션 추적</span><small data-i18n="set.live.d"></small></div>

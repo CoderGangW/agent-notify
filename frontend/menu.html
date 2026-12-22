@@ -70,6 +70,7 @@
   </div>
   <div class="m-sep"></div>
   <!-- static defaults keep the menu usable before /api/state answers -->
+  <button class="m-item" id="m-snooze">{{L_SNOOZE}}</button>
   <button class="m-item" id="m-upd">{{L_UPDATE}}</button>
   <button class="m-item" id="m-vers">{{L_VERSIONS}}</button>
   <div id="m-verlist" hidden></div>
@@ -115,6 +116,10 @@ async function loadMenu() {
     $id("m-ver").textContent = mt("menu.version").replace("%s", "v" + st.version);
     $id("m-vers").textContent = mt("menu.versions");
     $id("m-restart").textContent = mt("tip.restart");
+    const until = ((st.settings && st.settings.snoozeUntil) || 0) * 1000;
+    $id("m-snooze").textContent = until > Date.now()
+      ? mt("menu.snoozed").replace("{t}", new Date(until).toTimeString().slice(0, 5))
+      : mt("menu.snooze");
     $id("m-quit").textContent = mt("tip.quit");
     if (st.updateAvail) {
       updLatest = st.updateAvail;
@@ -125,6 +130,10 @@ async function loadMenu() {
   } catch (_) {}
 }
 
+$id("m-snooze").addEventListener("click", async () => {
+  await fetch("/api/snooze", { method: "POST" }).catch(() => {});
+  loadMenu().then(fitWindow);
+});
 $id("m-upd").addEventListener("click", async () => {
   if (updState === "available") {
     setUpd("applying", mt("update.applying"));

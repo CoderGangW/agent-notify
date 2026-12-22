@@ -42,15 +42,37 @@ const CHIP_DEFS = {
   events: [
     { k: "done", label: () => t("notif.done") },
     { k: "attention", label: () => t("notif.attention") },
+    { k: "error", label: () => t("filter.error") },
     { k: "unread", label: () => t("filter.unread") },
   ],
 };
+
+// projects among the current tab's events, as extra filter chips; one
+// project filters nothing
+const evProject = (ev) => (ev.cwd || "").split(/[\\/]/).pop();
+function projectChips() {
+  const tab = currentTab || "claude";
+  const evs = ((lastState && lastState.events) || []).filter((ev) => (ev.source || "claude") === tab);
+  const names = [...new Set(evs.map(evProject).filter(Boolean))].sort();
+  return names.length < 2 ? [] : names.map((n) => ({ k: "proj:" + n, label: () => n }));
+}
+const chipDefs = () => (subTab === "events" ? [...CHIP_DEFS.events, ...projectChips()] : CHIP_DEFS[subTab]);
+const chipSig = () => currentTab + "|" + chipDefs().map((c) => c.k).join("|");
+
+// new events can bring a new project while the search is open
+function syncProjectChips() {
+  if ($("search-chips").dataset.sig !== chipSig()) renderSearchChips();
+}
 
 function renderSearchChips() {
   const wrap = $("search-chips");
   const set = subTab === "sessions" ? sessFilter : evFilter;
   wrap.innerHTML = "";
-  CHIP_DEFS[subTab].forEach((c, i) => {
+  wrap.dataset.sig = chipSig();
+  const defs = chipDefs();
+  // a project whose events are gone must not keep filtering unseen
+  for (const k of set) if (k.startsWith("proj:") && !defs.some((c) => c.k === k)) set.delete(k);
+  defs.forEach((c, i) => {
     const b = document.createElement("button");
     b.className = "f-chip" + (set.has(c.k) ? " on" : "");
     b.style.animationDelay = i * 40 + "ms";
@@ -89,10 +111,12 @@ function sessSearchPass(s) {
 }
 
 function evSearchPass(ev) {
-  const kind = ev.kind === "attention" ? "attention" : "done";
-  const kinds = ["done", "attention"].filter((k) => evFilter.has(k));
+  const kind = isWarning(ev) ? "error" : ev.kind === "attention" ? "attention" : "done";
+  const kinds = ["done", "attention", "error"].filter((k) => evFilter.has(k));
   if (kinds.length && !kinds.includes(kind)) return false;
   if (evFilter.has("unread") && ev.read) return false;
+  const projs = [...evFilter].filter((k) => k.startsWith("proj:"));
+  if (projs.length && !projs.includes("proj:" + evProject(ev))) return false;
   return searchMatch([ev.title, ev.cwd, ev.branch, ev.message, ev.model]);
 }
 

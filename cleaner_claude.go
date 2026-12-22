@@ -112,6 +112,7 @@ func readTranscriptMeta(path string) transcriptMeta {
 		m.source = s
 	}
 	m.started = jsonStr(head, "timestamp", false)
+	m.model = lastClaudeModel(tail)
 	return m
 }
 
@@ -227,6 +228,7 @@ func scanClaude(home string, env func(string) string) []cleanerSession {
 					ID: t, SID: sid, Root: root, Title: m.title, Prompt: m.prompt,
 					CWD: m.cwd, Project: m.cwd, Source: m.source, Started: m.started,
 					Mtime: info.ModTime(), Running: running[sid], Empty: m.title == "", liveKnown: pidFiles,
+					Model: m.model,
 				}
 				if s.Project == "" {
 					s.Project = p.Name()

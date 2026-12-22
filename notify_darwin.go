@@ -59,7 +59,7 @@ func nativeNotify(ev Event, title, subtitle, body string) bool {
 			C.free(unsafe.Pointer(p))
 		}
 	}()
-	C.unNotify(cIdent, cTitle, cSub, cBody, cPl)
+	C.unNotify(cIdent, cTitle, cSub, cBody, cPl, C.bool(ev.Kind != "done"))
 	return true
 }
 

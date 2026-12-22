@@ -21,6 +21,20 @@ type config struct {
 	PermsRequested    bool     `json:"permsRequested,omitempty"`    // first-run OS permission prompts already fired
 	FolderPermsAsked  bool     `json:"folderPermsAsked,omitempty"`  // Desktop/Documents/Downloads consent dialogs fired (macOS)
 
+	DisableLimitAlerts bool     `json:"disableLimitAlerts,omitempty"` // no notification at 80% / 95% of a plan limit
+	NagMin             int      `json:"nagMin,omitempty"`             // remind once of a session left waiting this long; 0 = off
+	SnoozeUntil        int64    `json:"snoozeUntil,omitempty"`        // unix seconds; notifications held back until then
+	QuietFrom          string   `json:"quietFrom,omitempty"`          // daily quiet hours, local "15:04"; both empty = off
+	QuietTo            string   `json:"quietTo,omitempty"`
+	MutedSessions      []string `json:"mutedSessions,omitempty"` // session ids without notifications
+	MutedProjects      []string `json:"mutedProjects,omitempty"` // folders without notifications
+	NtfyURL            string   `json:"ntfyURL,omitempty"`       // topic URL to forward notifications to; "" = off
+	NtfyBody           bool     `json:"ntfyBody,omitempty"`      // include the message text, not just the title
+	BadgeRunning       bool     `json:"badgeRunning,omitempty"`  // menu-bar chip counts running sessions, not unread events
+
+	// model/effort chosen per Claude session id (sessionmodel.go)
+	SessionModels map[string]modelPref `json:"sessionModels,omitempty"`
+
 	// session cleaner window
 	CleanerPinned       []string `json:"cleanerPinned,omitempty"`       // session ids protected from deletion
 	CleanerExcluded     []string `json:"cleanerExcluded,omitempty"`     // folders whose sessions are protected

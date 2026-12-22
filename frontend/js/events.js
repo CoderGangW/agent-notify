@@ -1,5 +1,7 @@
 "use strict";
 
+const isWarning = (ev) => ["error", "context", "limit"].includes(ev.kind);
+
 function renderEvents(events, unread) {
   const tabUnread = (unread || {})[currentTab || "claude"] || 0;
   $("done-badge").textContent = badgesOn() && tabUnread > 0 ? badgeText(tabUnread) : "";
@@ -16,6 +18,7 @@ function renderEvents(events, unread) {
     if (!searchOpen || evSearchPass(ev)) shown.push([ev, i]);
   });
   setSearchCount(shown.length, total);
+  if (searchOpen) syncProjectChips();
   const filtered = searchOpen && searchActive() && total > 0;
   empty.querySelector("[data-i18n]").textContent =
     t(filtered ? "search.none" : "events.empty");
@@ -54,11 +57,12 @@ function renderEvents(events, unread) {
       li.classList.add("ev");
       const key = evKey(ev);
       const ic = li.querySelector(".ic");
-      const kindCls = "ic " + (ev.kind === "attention" ? "attn" : "done");
+      const warn = isWarning(ev);
+      const kindCls = "ic " + (warn || ev.kind === "attention" ? "attn" : "done");
       if (ic.dataset.kind !== ev.kind) {
         ic.dataset.kind = ev.kind;
         ic.className = kindCls;
-        ic.innerHTML = ev.kind === "attention" ? ICONS.bellRing : ICONS.check;
+        ic.innerHTML = warn ? ICONS.alert : ev.kind === "attention" ? ICONS.bellRing : ICONS.check;
       }
       setText(li.querySelector(".name"),
         ev.title || (ev.cwd || "").split(/[\\/]/).pop() || "claude");
@@ -76,9 +80,14 @@ function renderEvents(events, unread) {
       if (!proj.firstChild) proj.innerHTML = ICONS.focus + "<span></span>";
       setText(proj.querySelector("span"), (ev.cwd || "").split(/[\\/]/).pop() || "");
       proj.dataset.tip = ev.cwd || "";
+      proj.style.display = ev.cwd ? "" : "none"; // a plan-limit alert has no project
       const meta = li.querySelector(".meta");
       const bits = [];
-      if (ev.durSec > 0) bits.push(ICONS.clock + "<span>" + fmtDur(ev.durSec) + "</span>");
+      // the task's own time when its start was seen, else the whole session's
+      if (ev.turnSec > 0 || ev.durSec > 0) {
+        bits.push(ICONS.clock + '<span data-tip="' + t(ev.turnSec > 0 ? "events.turn" : "events.sess") + '">' +
+          fmtDur(ev.turnSec || ev.durSec) + "</span>");
+      }
       if (ev.model) bits.push("<span>" + shortModel(ev.model) + "</span>");
       const metaHTML = bits.join('<i class="sep">·</i>');
       if (meta.dataset.html !== metaHTML) {

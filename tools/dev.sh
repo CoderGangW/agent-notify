@@ -18,10 +18,13 @@ BIN="/tmp/agent-notify-dev"
 LOG="/tmp/agent-notify-dev.log"
 APP="/Applications/agent-notify.app"
 PORT=28517
+LABEL="com.codergangw.claude-notify"
 
 say() { printf '\033[1;33m[dev.sh]\033[0m %s\n' "$*"; }
 
 kill_daemons() {
+  # launchd restarts a killed app at once (KeepAlive); prod mode loads it again
+  launchctl bootout "gui/$(id -u)/$LABEL" 2>/dev/null
   # dev binary, prod app bundle, or a stray `go run` — anything holding the port
   pkill -f "$BIN daemon" 2>/dev/null
   pkill -f "$APP/Contents/MacOS/agent-notify" 2>/dev/null
@@ -56,8 +59,10 @@ start_dev() {
   local prod_ver
   prod_ver="$("$APP/Contents/MacOS/agent-notify" version 2>/dev/null | awk '{print $2}')"
   AGENT_NOTIFY_DEV=1 AGENT_NOTIFY_PROD_VERSION="$prod_ver" "$BIN" daemon >"$LOG" 2>&1 &
+  local pid=$!
   disown
-  if wait_up; then
+  # another daemon answering the ping is not ours being up
+  if wait_up && sleep 3 && kill -0 "$pid" 2>/dev/null; then
     say "dev daemon up (log: $LOG)"
   else
     say "daemon did not come up — check: tail $LOG"
@@ -66,7 +71,7 @@ start_dev() {
 }
 
 start_prod() {
-  open "$APP"
+  launchctl bootstrap "gui/$(id -u)" "$HOME/Library/LaunchAgents/$LABEL.plist" 2>/dev/null || open "$APP"
   if wait_up; then
     say "prod app up"
   else

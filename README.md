@@ -105,7 +105,7 @@ Then add other agents from the dashboard's agent picker, or with the `install-*`
 
 ## Privacy
 
-Everything stays on your machine. Token usage is computed from your local transcripts; plan limits are read with the credentials Claude Code already stores, read-only — nothing is refreshed, modified or uploaded. The only network calls are the ones you can see: the limit check and the release check for updates.
+Everything stays on your machine. Token usage is computed from your local transcripts; plan limits are read with the credentials Claude Code already stores, read-only — nothing is refreshed, modified or uploaded. The only network calls are the ones you can see: the limit check and the release check for updates — plus, only if you set a topic, the phone alerts sent to your ntfy server.
 
 ## Roadmap
 
@@ -113,7 +113,8 @@ Everything stays on your machine. Token usage is computed from your local transc
 - [x] Dashboard: sessions, token usage, plan limits
 - [x] Codex, Gemini, Antigravity, opencode, Cursor
 - [ ] Focus the exact session panel inside the VSCode extension (blocked on a deep-link API from the extension)
-- [ ] Webhooks (ntfy / Slack / Telegram / Discord) for away-from-keyboard alerts
+- [x] Phone alerts through ntfy
+- [ ] More webhooks (Slack / Telegram / Discord)
 - [ ] Collect events from remote machines
 
 ## Release notes

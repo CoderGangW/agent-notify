@@ -13,7 +13,7 @@ void unSetup(void);
 // post one notification; payload lands in userInfo and comes back to Go
 // via goNotificationClicked when the user clicks the banner.
 void unNotify(const char *ident, const char *title, const char *subtitle,
-              const char *body, const char *payload);
+              const char *body, const char *payload, bool urgent);
 
 // notification permission: 1 granted, 0 denied, 2 not determined,
 // -1 unavailable (unbundled).

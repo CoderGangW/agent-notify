@@ -104,7 +104,7 @@ int aeAutomationStatus(const char *bundleID, bool ask) {
 }
 
 void unNotify(const char *ident, const char *title, const char *subtitle,
-              const char *body, const char *payload) {
+              const char *body, const char *payload, bool urgent) {
     UNMutableNotificationContent *content = [UNMutableNotificationContent new];
     if (title != NULL) {
         content.title = [NSString stringWithUTF8String:title];
@@ -115,7 +115,9 @@ void unNotify(const char *ident, const char *title, const char *subtitle,
     if (body != NULL) {
         content.body = [NSString stringWithUTF8String:body];
     }
-    content.sound = [UNNotificationSound defaultSound];
+    // tell "needs you" from "done" by ear; an unknown name plays the default
+    content.sound = urgent ? [UNNotificationSound soundNamed:@"Ping.aiff"]
+                           : [UNNotificationSound defaultSound];
     if (payload != NULL && payload[0] != '\0') {
         content.userInfo = @{@"payload" : [NSString stringWithUTF8String:payload]};
     }

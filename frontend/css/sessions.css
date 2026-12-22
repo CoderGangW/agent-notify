@@ -48,3 +48,7 @@ body.no-live .subtab[data-subtab="sessions"] { display: none; }
 .sess .task.clamp {
   display: -webkit-box; -webkit-line-clamp: 1; -webkit-box-orient: vertical;
 }
+
+.sess .muted { display: inline-flex; opacity: 0; transition: opacity 0.2s; }
+.sess .muted.on { opacity: 1; }
+.sess .muted svg { width: 11px; height: 11px; }

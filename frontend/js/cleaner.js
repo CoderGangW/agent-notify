@@ -114,6 +114,10 @@ const deletable = (s) => !s.running && !isProtected(s);
 const canResume = (s) => !s.running && !!(s.resume && s.resume.length);
 // a live agent would write its own title back over the new one
 const canRename = (s) => !!(st.can && st.can.rename) && !s.running && !s.orphan;
+const canModel = (s) => !!(st.can && st.can.model) && !s.orphan;
+// what the session runs with: the user's pick, else the model of its last reply
+const shortModel = (m) => (m || "").replace(/^claude-/, "").replace(/-\d{8}$/, "").replace(/-(\d+)-(\d+)$/, " $1.$2").replace(/-(\d+)$/, " $1");
+const modelText = (s) => [shortModel((s.pref && s.pref.model) || s.model), s.pref && s.pref.effort].filter(Boolean).join(" · ");
 const hasKey = (k) => !!(dict[k] || dictEn[k]);
 const titleOf = (s) => (s.orphan ? t("cl.orphanTitle") : s.title || t("cl.emptyTitle"));
 function subOf(s) {
@@ -164,6 +168,7 @@ async function api(url, body) {
   }
 }
 
+let pendTimer = 0;
 let loading = null;
 function load() {
   if (touring && st) return Promise.resolve(); // the tour's mock stays put
@@ -190,6 +195,9 @@ function load() {
       } catch (_) {}
       setBusy("");
       render();
+      // a pick still being typed in: look again until it has settled
+      clearTimeout(pendTimer);
+      if (st && st.sessions.some((s) => s.prefWait === "pending")) pendTimer = setTimeout(load, 3000);
       const boot = $("boot");
       if (boot && !boot.classList.contains("done")) {
         boot.classList.add("done");
@@ -287,6 +295,7 @@ function renderSide(base) {
   const srcs = [...new Set(base.filter((s) => !s.orphan).map(srcId))].sort();
   // one source says nothing: no sidebar section, no column
   $("app").classList.toggle("one-src", srcs.length < 2);
+  $("app").classList.toggle("no-model", !(st.can && st.can.model));
   if (srcs.length > 1) {
     items.push({ h: "cl.sec.sources" });
     for (const id of srcs) items.push({ f: "src:" + id, src: id });
@@ -334,11 +343,12 @@ function renderSide(base) {
 }
 
 const COLS = [["title", "cl.col.session"], ["project", "cl.col.project"], ["source", "cl.col.source"],
-  ["mtime", "cl.col.mtime"], ["size", "cl.col.size"]];
+  ["model", "cl.col.model"], ["mtime", "cl.col.mtime"], ["size", "cl.col.size"]];
 const SORTS = {
   title: (s) => titleOf(s).toLowerCase(),
   project: (s) => (s.orphan ? "￿" : s.project.toLowerCase()),
   source: (s) => srcLabel(srcId(s)).toLowerCase(),
+  model: (s) => modelText(s).toLowerCase(),
   mtime: (s) => Date.parse(s.mtime) || 0,
   size: (s) => s.size,
 };
@@ -365,7 +375,7 @@ function createRow() {
     '<div class="c-title"><span class="ck"></span><span class="src-ic"></span><div class="tt"><div class="t1"><span class="name"></span>' +
     '<span class="bd"></span></div><div class="t2"></div></div></div>' +
     '<div class="c-proj"><span class="pchip"><span class="pi"></span><span class="pn"></span></span></div>' +
-    '<div class="c-src"></div><div class="c-time"></div><div class="c-size"></div>';
+    '<div class="c-src"></div><div class="c-model"><button class="mchip"><span></span></button></div><div class="c-time"></div><div class="c-size"></div>';
   r.addEventListener("transitionend", () => r.classList.contains("leave") && r.remove());
   return r;
 }
@@ -405,6 +415,14 @@ function updateRow(r, s) {
   const sc = r.querySelector(".c-src");
   setText(sc, srcLabel(id));
   sc.style.setProperty("--c", sty.color);
+  const mc = r.querySelector(".mchip");
+  const mt = modelText(s);
+  setText(mc.firstElementChild, mt || "–");
+  mc.disabled = !canModel(s);
+  mc.classList.toggle("set", !!s.pref);
+  mc.classList.toggle("wait", !!s.pref && (s.prefWait === "pending" || s.prefWait === "later"));
+  mc.dataset.tip = s.prefWait === "pending" ? t("cl.model.pending") : s.prefWait === "later" ? t("cl.model.laterTip")
+    : canModel(s) ? t("cl.model.set") : "";
   const tm = r.querySelector(".c-time");
   setText(tm, relTime(s.mtime));
   tm.dataset.tip = fullTime(s.mtime);
@@ -592,6 +610,7 @@ function inspMulti(sel) {
       ([id, l]) => "<li>" + srcIcon(id, "sm") + "<span>" + esc(srcLabel(id)) + "</span><span>" + esc(countSize(l)) + "</span></li>"
     ).join("") +
     "</ul>" +
+    (sel.some(canModel) ? '<button class="btn" data-act="model">' + ICONS.sparkles + esc(t("cl.model.set")) + "</button>" : "") +
     '<button class="btn" data-act="pin-all">' + (allPinned ? ICONS.lockOpen : ICONS.lock) +
     esc(t(allPinned ? "cl.unpinAll" : "cl.pinAll")) + "</button>" +
     (ok.length ? '<button class="btn danger" data-act="delete">' + ICONS.trash + esc(tv("cl.deleteN", { n: ok.length })) + "</button>" : "") +
@@ -718,6 +737,7 @@ function rowMenu(sel) {
   }
   if (one && canConvo(one)) items.push({ icon: "list", label: t("cl.convo.open"), act: () => openConvo(one) });
   if (one && canRename(one)) items.push({ icon: "pencil", label: t("cl.ctx.rename"), act: () => askRename(one) });
+  if (sel.some(canModel)) items.push({ icon: "sparkles", label: t("cl.model.set"), act: () => askModel(sel) });
   const allPinned = sel.every((s) => s.pinned);
   items.push({ icon: allPinned ? "lockOpen" : "lock", label: t(allPinned ? "cl.unpin" : "cl.pinLong"), act: () => setPinned(sel, !allPinned) });
   if (one && !one.orphan) {
@@ -791,6 +811,59 @@ function askDelete(targets, note) {
       { label: t("cl.permanent"), kind: "danger", act: () => doDelete(ok, true) },
     ]
   );
+}
+
+// model and effort for the given sessions; project: also that folder's
+// default for new sessions
+function askModel(list, project) {
+  list = list.filter(canModel);
+  if (!list.length) return;
+  const cur = project ? (st.projectModels || {})[project] || {}
+    : list.every((s) => JSON.stringify(s.pref) === JSON.stringify(list[0].pref)) ? list[0].pref || {} : {};
+  const pick = { model: cur.model || "", effort: cur.effort || "" };
+  const efforts = ["", "low", "medium", "high", "xhigh"].concat(project ? [] : ["max"]);
+  const family = (m) => m.replace(/^claude-/, "").replace(/-.*/, "");
+  // the versions of the picked model; "" when none is picked
+  const versions = () => {
+    const f = family(pick.model);
+    return f && [f].concat((st.modelVersions || {})[f] || []).map((v) =>
+      '<button data-v="' + v + '"' + (v === pick.model ? ' class="on"' : "") + ">" +
+      esc(v === f ? t("cl.model.latest") : shortModel(v).replace(f + " ", "")) + "</button>").join("");
+  };
+  const group = (k, vals) =>
+    '<div class="mp"><span>' + esc(t("cl.model." + k)) + '</span><div class="mp-opts" data-k="' + k + '">' +
+    vals.map((v) => '<button data-v="' + v + '"' + (v === (k === "model" ? family(pick[k]) : pick[k]) ? ' class="on"' : "") + ">" + esc(v || t("cl.model.keep")) + "</button>").join("") +
+    "</div></div>";
+  showModal(
+    project ? tv("cl.model.titleProject", { p: baseName(project) }) : tv("cl.model.title", { n: list.length }),
+    group("model", ["", "fable", "opus", "sonnet", "haiku"]) +
+      '<div class="mp-ver' + (pick.model ? " open" : "") + '"><div><div class="mp"><span>' + esc(t("cl.model.version")) +
+      '</span><div class="mp-opts" data-k="version">' + versions() + "</div></div></div></div>" + group("effort", efforts) +
+      "<p>" + esc((project ? tv("cl.model.noteProject", { n: list.length }) + " " + t("cl.model.noMax") + "\n\n" : "") + t("cl.model.note")) + "</p>",
+    [{ label: t("cl.cancel") }, { label: t("cl.model.apply"), kind: "primary", act: () => doModel(list, pick, project) }]
+  );
+  $("modal").querySelector(".mp-ver").inert = !pick.model;
+  for (const g of $("modal").querySelectorAll(".mp-opts")) {
+    g.addEventListener("click", (e) => {
+      const b = e.target.closest("button");
+      if (!b) return;
+      const k = g.dataset.k;
+      pick[k === "version" ? "model" : k] = b.dataset.v;
+      for (const x of g.children) x.classList.toggle("on", x === b);
+      if (k !== "model") return;
+      const ver = $("modal").querySelector(".mp-ver");
+      ver.classList.toggle("open", !!pick.model);
+      ver.inert = !pick.model;
+      if (pick.model) ver.querySelector(".mp-opts").innerHTML = versions(); // closing: keep the row while it folds
+    });
+  }
+}
+async function doModel(list, pick, project) {
+  const r = await api("/api/cleaner/model", { ids: list.map((s) => s.id), project: project || "", ...pick });
+  const res = r ? await r.json().catch(() => null) : null;
+  if (!res) return flash(t("cl.err.model"));
+  await load();
+  flash(tv(res.later ? "cl.model.later" : "cl.model.done", { n: res.set, m: res.later }));
 }
 
 function askRename(s) {
@@ -963,6 +1036,8 @@ $("side").addEventListener("contextmenu", (e) => {
       ? { icon: "folder", label: tv("cl.ctx.unexclude", { p: short(ex) }), act: () => setExcluded([ex], false) }
       : { icon: "folderMinus", label: t("cl.ctx.exclude"), act: () => setExcluded([p], true) },
     { icon: "folder", label: t("cl.openFolder"), act: () => openDir(p) },
+    ...(list.some((s) => canModel(s) && s.cwd === p)
+      ? [{ icon: "sparkles", label: t("cl.model.set"), act: () => askModel(list, p) }] : []),
     "sep",
     // the sessions only: the project's own files are never touched
     { icon: "trash", label: t("cl.ctx.deleteProject"), note: countSize(ok), danger: true, disabled: !ok.length,
@@ -970,8 +1045,15 @@ $("side").addEventListener("contextmenu", (e) => {
   ]);
 });
 
+$("rows").addEventListener("click", (e) => {
+  const b = e.target.closest(".mchip");
+  if (!b || touring) return;
+  // a chip inside the selection sets the whole selection
+  const id = b.closest(".row").dataset.key;
+  askModel(selection.has(id) ? selectedList() : visible.filter((s) => s.id === id));
+});
 $("rows").addEventListener("mousedown", (e) => {
-  if (e.button !== 0) return;
+  if (e.button !== 0 || e.target.closest(".mchip")) return;
   // a row's check adds or drops that row, like a ⌘-click
   const mod = e.metaKey || e.ctrlKey || !!e.target.closest(".ck");
   const r = e.target.closest(".row");
@@ -1000,7 +1082,7 @@ $("rows").addEventListener("mousedown", (e) => {
   renderSel();
 });
 $("rows").addEventListener("dblclick", (e) => {
-  if (e.target.closest(".ck")) return; // two quick checks aren't an open
+  if (e.target.closest(".ck, .mchip")) return; // two quick checks aren't an open
   const r = e.target.closest(".row");
   const s = r && visible.find((x) => x.id === r.dataset.key);
   if (s) reveal(s);
@@ -1031,6 +1113,7 @@ $("insp").addEventListener("click", (e) => {
     case "copy-resume": return copy(resumeCmd(s));
     case "delete": return askDelete(sel);
     case "rename": return askRename(s);
+    case "model": return askModel(sel);
     case "open-dir": return openDir(b.dataset.p);
     case "convo": return openConvo(s);
     case "msg":

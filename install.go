@@ -52,7 +52,19 @@ func saveSettings(path string, settings map[string]any) {
 }
 
 // claudeHookEvents are the Claude Code events we register.
-var claudeHookEvents = []string{"Stop", "Notification", "UserPromptSubmit", "PreToolUse", "PostToolUse", "SessionEnd"}
+var claudeHookEvents = []string{"Stop", "Notification", "UserPromptSubmit", "PreToolUse", "PostToolUse", "SessionEnd",
+	"StopFailure", "PostCompact"}
+
+// newerHookEvents came later than the rest. What an older Claude Code does
+// with an event name it doesn't know isn't documented, so those stay out
+// of its settings.json.
+var newerHookEvents = map[string]bool{"StopFailure": true, "PostCompact": true}
+
+const newerHookEventsSince = "2.1.100"
+
+func hookEventSupported(event, cliVersion string) bool {
+	return !newerHookEvents[event] || !versionNewer(newerHookEventsSince, cliVersion)
+}
 
 // claudeHookEntry is our settings.json hook for exe on event.
 //
@@ -183,7 +195,11 @@ func registerHooks(exe string) (added, updated int) {
 		settings["hooks"] = hooks
 	}
 
+	cli := claudeCLIVersion()
 	for _, event := range claudeHookEvents {
+		if !hookEventSupported(event, cli) {
+			continue
+		}
 		want := claudeHookEntry(exe, event)
 		wantJSON, _ := json.Marshal(want)
 		entries := hookEntries(hooks, event)

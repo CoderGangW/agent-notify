@@ -31,7 +31,8 @@ type daemonState struct {
 	mu            sync.Mutex
 	events        []Event // newest first
 	sessions      map[string]*sessionInfo
-	notifyMode    string // "on" | "alerts" | "quiet" | "silent" (config.notifyMode)
+	notifyMode    string            // "on" | "alerts" | "quiet" | "silent" (config.notifyMode)
+	modelState    map[string]string // session id → where its model choice stands (sessionmodel.go)
 	pendingUpdate releaseInfo
 	app           *application.App
 	tray          *application.SystemTray
@@ -202,6 +203,9 @@ func runDaemon() {
 	go upgradeOpencodePlugin()
 	go s.autoUpdateLoop()
 	go s.titleRefreshLoop()
+	go s.limitLoop()
+	go s.nagLoop()
+	go s.modelLoop()
 	// after an in-window update the daemon respawns: bring the window back
 	if stamp := dataPath("reopen"); stamp != "" {
 		if _, err := os.Stat(stamp); err == nil {
@@ -483,6 +487,7 @@ func (s *daemonState) serve() {
 			u.Surface = ghosttyCaptureSurface()
 		}
 		s.applySessionUpdate(u)
+		s.refreshRunningBadge()
 		w.WriteHeader(http.StatusNoContent)
 	})
 	mux.HandleFunc("/event", func(w http.ResponseWriter, r *http.Request) {
@@ -506,6 +511,11 @@ func (s *daemonState) serve() {
 			}
 			s.mu.Unlock()
 		}
+		if ev.Kind == "done" {
+			if ev.TurnSec = s.finishTurn(ev.SessionID, ev.Time); ev.TurnSec > 0 {
+				recordTurn(ev.Time, ev.TurnSec)
+			}
+		}
 		s.add(ev)
 		w.WriteHeader(http.StatusNoContent)
 	})
@@ -519,6 +529,7 @@ func (s *daemonState) serve() {
 			!loadConfig().DisableLiveStatus {
 			if u, ok := claudeLiveUpdate(in, "", muxRef{}); ok {
 				s.applySessionUpdate(u)
+				s.refreshRunningBadge()
 			}
 		}
 		w.WriteHeader(http.StatusNoContent)
@@ -584,20 +595,26 @@ func (s *daemonState) add(ev Event) {
 			}
 		}
 	}
-	mode := s.notifyMode
 	s.events = append([]Event{ev}, s.events...)
 	if len(s.events) > maxEvents {
 		s.events = s.events[:maxEvents]
 	}
 	s.mu.Unlock()
 
-	if modeNotifies(mode) {
-		deliverNotification(ev)
-	}
+	s.announce(ev)
 	s.refreshBadge()
 }
 
-// refreshBadge mirrors the unread count as a red chip on the macOS tray icon.
+// refreshRunningBadge follows session activity, for the chip that counts
+// running sessions.
+func (s *daemonState) refreshRunningBadge() {
+	if runtime.GOOS == "darwin" && loadConfig().BadgeRunning {
+		s.refreshBadge()
+	}
+}
+
+// refreshBadge mirrors the unread (or running) count as a red chip on the
+// macOS tray icon.
 func (s *daemonState) refreshBadge() {
 	if runtime.GOOS != "darwin" {
 		return
@@ -610,7 +627,21 @@ func (s *daemonState) refreshBadge() {
 	for _, n := range unread {
 		total += n
 	}
-	if !modeBadges(mode) || loadConfig().DisableTrayBadge {
+	c := loadConfig()
+	if !modeBadges(mode) {
+		total = 0
+	}
+	if c.BadgeRunning { // a status, not an alert: shown in every notify mode
+		total = 0
+		s.mu.Lock()
+		for _, info := range s.sessionListLocked() {
+			if info.State == "working" || info.State == "tool" {
+				total++
+			}
+		}
+		s.mu.Unlock()
+	}
+	if c.DisableTrayBadge {
 		total = 0
 	}
 	nativeTrayBadge(total) // red count chip on the menu-bar icon
@@ -709,6 +740,7 @@ func (s *daemonState) assetHandler() http.Handler {
 			"{{L_UPDATE}}":   T("update.check"),
 			"{{L_VERSIONS}}": T("menu.versions"),
 			"{{L_RESTART}}":  T("tip.restart"),
+			"{{L_SNOOZE}}":   T("menu.snooze"),
 			"{{L_QUIT}}":     T("tip.quit"),
 			"{{THEME}}":      loadConfig().Theme,
 		} {
@@ -791,6 +823,45 @@ func (s *daemonState) assetHandler() http.Handler {
 		c.Muted = !modeNotifies(mode) // keep the legacy field roughly in sync
 		saveConfig(c)
 		s.refreshBadge()
+		w.WriteHeader(http.StatusNoContent)
+	})
+	// tray menu: hold notifications back for an hour, or stop doing so
+	mux.HandleFunc("/api/snooze", func(w http.ResponseWriter, r *http.Request) {
+		c := loadConfig()
+		if now := time.Now(); now.Unix() < c.SnoozeUntil {
+			c.SnoozeUntil = 0
+		} else {
+			c.SnoozeUntil = now.Add(time.Hour).Unix()
+		}
+		saveConfig(c)
+		w.WriteHeader(http.StatusNoContent)
+	})
+	mux.HandleFunc("/api/mute-target", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Session string `json:"session"`
+			Project string `json:"project"`
+			On      bool   `json:"on"`
+		}
+		if json.NewDecoder(r.Body).Decode(&req) != nil || (req.Session == "" && req.Project == "") {
+			http.Error(w, "bad request", http.StatusBadRequest)
+			return
+		}
+		c := loadConfig()
+		if req.Session != "" {
+			c.MutedSessions = toggleList(c.MutedSessions, []string{req.Session}, req.On)
+		}
+		if req.Project != "" {
+			c.MutedProjects = toggleList(c.MutedProjects, []string{req.Project}, req.On)
+		}
+		saveConfig(c)
+		w.WriteHeader(http.StatusNoContent)
+	})
+	mux.HandleFunc("/api/ntfy-test", func(w http.ResponseWriter, r *http.Request) {
+		ev := Event{Kind: "done", Title: "agent-notify", Message: T("ntfy.testBody")}
+		if err := sendNtfy(loadConfig().NtfyURL, ev, true); err != nil {
+			http.Error(w, err.Error(), http.StatusBadGateway)
+			return
+		}
 		w.WriteHeader(http.StatusNoContent)
 	})
 	mux.HandleFunc("/api/tab", func(w http.ResponseWriter, r *http.Request) {
@@ -1061,12 +1132,48 @@ func (s *daemonState) assetHandler() http.Handler {
 			Theme             *string   `json:"theme"`
 			Autostart         *bool     `json:"autostart"`
 			Agents            *[]string `json:"agents"`
+
+			DisableLimitAlerts *bool   `json:"disableLimitAlerts"`
+			NagMin             *int    `json:"nagMin"`
+			QuietFrom          *string `json:"quietFrom"`
+			QuietTo            *string `json:"quietTo"`
+			NtfyURL            *string `json:"ntfyURL"`
+			NtfyBody           *bool   `json:"ntfyBody"`
+			BadgeRunning       *bool   `json:"badgeRunning"`
 		}
 		if json.NewDecoder(r.Body).Decode(&req) != nil {
 			http.Error(w, "bad request", http.StatusBadRequest)
 			return
 		}
 		c := loadConfig()
+		if req.NtfyURL != nil {
+			if _, _, err := parseNtfyURL(*req.NtfyURL); err != nil && *req.NtfyURL != "" {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+			c.NtfyURL = strings.TrimSpace(*req.NtfyURL)
+		}
+		if req.NtfyBody != nil {
+			c.NtfyBody = *req.NtfyBody
+		}
+		if req.DisableLimitAlerts != nil {
+			c.DisableLimitAlerts = *req.DisableLimitAlerts
+		}
+		if req.NagMin != nil && *req.NagMin >= 0 && *req.NagMin <= 24*60 {
+			c.NagMin = *req.NagMin
+		}
+		for dst, v := range map[*string]*string{&c.QuietFrom: req.QuietFrom, &c.QuietTo: req.QuietTo} {
+			if v == nil {
+				continue
+			}
+			if _, err := time.Parse("15:04", *v); err == nil || *v == "" {
+				*dst = *v
+			}
+		}
+		if req.BadgeRunning != nil {
+			c.BadgeRunning = *req.BadgeRunning
+			defer s.refreshBadge() // deferred: runs after saveConfig below
+		}
 		if req.Muted != nil { // legacy toggle: map onto the 4-level mode
 			m := "on"
 			if *req.Muted {

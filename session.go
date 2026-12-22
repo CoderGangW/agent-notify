@@ -28,6 +28,7 @@ type sessionUpdate struct {
 	Branch    string `json:"branch"`
 	Model     string `json:"model"`
 	Mux       muxRef `json:"mux"`
+	AtPrompt  bool   `json:"atPrompt"` // waiting: idle at the input box, no dialog open
 }
 
 // sessionInfo is the daemon-side state exposed to the window.
@@ -48,6 +49,9 @@ type sessionInfo struct {
 	TurnStart time.Time `json:"turnStart"` // start of the current turn
 	LastSeen  time.Time `json:"lastSeen"`
 	Hidden    bool      `json:"-"` // excluded from the list by the user
+	Prompted  bool      `json:"-"` // TurnStart is a real prompt whose end wasn't counted yet
+	AtPrompt  bool      `json:"-"` // turn over, input box open: safe to type into
+	Nagged    bool      `json:"-"` // reminded of the current wait
 }
 
 func (s *daemonState) applySessionUpdate(u sessionUpdate) {
@@ -62,6 +66,7 @@ func (s *daemonState) applySessionUpdate(u sessionUpdate) {
 	}
 	if u.Kind == "end" {
 		delete(s.sessions, u.SessionID)
+		delete(s.modelState, u.SessionID)
 		return
 	}
 	info := s.sessions[u.SessionID]
@@ -74,6 +79,8 @@ func (s *daemonState) applySessionUpdate(u sessionUpdate) {
 		s.sessions[u.SessionID] = info
 	}
 	info.LastSeen = now
+	info.Nagged = false
+	info.AtPrompt = u.Kind == "idle" || (u.Kind == "waiting" && u.AtPrompt)
 	if u.CWD != "" {
 		info.CWD = u.CWD
 	}
@@ -101,6 +108,7 @@ func (s *daemonState) applySessionUpdate(u sessionUpdate) {
 		info.Tool = ""
 		info.Detail = ""
 		info.TurnStart = now
+		info.Prompted = true
 		info.Task = condense(u.Prompt, 500)
 		info.Hidden = false // a new turn resurfaces a user-hidden session
 		if u.Surface != "" {
@@ -122,6 +130,10 @@ func (s *daemonState) applySessionUpdate(u sessionUpdate) {
 		info.State = "idle"
 		info.Tool = ""
 		info.Detail = ""
+	}
+	if info.AtPrompt && s.modelState[u.SessionID] == modelPending {
+		// the hook runs before the input box is back
+		time.AfterFunc(1500*time.Millisecond, func() { s.applyPendingModel(u.SessionID) })
 	}
 }
 

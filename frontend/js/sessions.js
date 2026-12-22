@@ -11,20 +11,43 @@ function closeCtx() {
 
 function openCtx(e, sid) {
   ctxEl.innerHTML = "";
-  const btn = document.createElement("button");
-  btn.className = "ctx-item";
-  btn.innerHTML = ICONS.eyeOff + "<span></span>";
-  btn.querySelector("span").textContent = t("sessions.hide");
-  btn.addEventListener("click", () => {
-    hideSession(sid);
-    closeCtx();
-  });
-  ctxEl.appendChild(btn);
+  const item = (icon, label, act) => {
+    const btn = document.createElement("button");
+    btn.className = "ctx-item";
+    btn.innerHTML = ICONS[icon] + "<span></span>";
+    btn.querySelector("span").textContent = label;
+    btn.addEventListener("click", () => {
+      act();
+      closeCtx();
+    });
+    ctxEl.appendChild(btn);
+  };
+  const s = ((lastState && lastState.sessions) || []).find((x) => x.id === sid);
+  if (s) {
+    const m = mutesOf(s);
+    item(m.session ? "bell" : "bellOff", t(m.session ? "mute.session.off" : "mute.session"),
+      () => post("/api/mute-target", { session: sid, on: !m.session }));
+    if (s.cwd) {
+      item(m.project ? "bell" : "bellOff", t(m.project ? "mute.project.off" : "mute.project"),
+        () => post("/api/mute-target", { project: m.project || s.cwd, on: !m.project }));
+    }
+  }
+  item("eyeOff", t("sessions.hide"), () => hideSession(sid));
   ctxEl.classList.add("show");
   const x = Math.max(6, Math.min(e.clientX, window.innerWidth - ctxEl.offsetWidth - 6));
   const y = Math.max(6, Math.min(e.clientY, window.innerHeight - ctxEl.offsetHeight - 6));
   ctxEl.style.left = x + "px";
   ctxEl.style.top = y + "px";
+}
+
+// what silences a session: itself, or the muted folder it runs in
+function mutesOf(s) {
+  const cfg = (lastState && lastState.settings) || {};
+  const under = (p) => s.cwd === p || (s.cwd || "").startsWith(p + (p.includes("\\") ? "\\" : "/"));
+  return {
+    session: (cfg.mutedSessions || []).includes(s.id),
+    project: (cfg.mutedProjects || []).find(under) || "",
+  };
 }
 
 document.addEventListener("mousedown", (e) => {
@@ -98,7 +121,7 @@ function renderSessions(all) {
         '<div class="body">' +
         '<div class="head"><span class="name"></span><span class="branch"></span><span class="proj"></span></div>' +
         '<div class="meta"><span class="statetxt"></span><i class="sep">·</i>' +
-        '<span class="elapsed" data-ts=""></span></div>' +
+        '<span class="elapsed" data-ts=""></span><span class="muted"></span></div>' +
         '<div class="task"></div>' +
         "</div>";
       li.querySelector(".proj").addEventListener("click", (e) => {
@@ -142,6 +165,12 @@ function renderSessions(all) {
       setText(proj.querySelector("span"), (s.cwd || "").split(/[\\/]/).pop() || "");
       proj.dataset.tip = s.cwd || "";
       setText(li.querySelector(".statetxt"), sessionStateText(s));
+      const mu = li.querySelector(".muted");
+      const m = mutesOf(s);
+      const isMuted = m.session || !!m.project;
+      if (!mu.firstChild) mu.innerHTML = ICONS.bellOff;
+      mu.classList.toggle("on", isMuted);
+      mu.dataset.tip = isMuted ? t("mute.tip") : "";
       const task = li.querySelector(".task");
       const tkey = "task:" + s.id;
       task.style.display = s.task ? "" : "none";

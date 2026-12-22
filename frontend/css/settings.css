@@ -109,3 +109,22 @@ html.mac .mac-only { display: block !important; }
 
 /* the menu-bar chip only exists on macOS (html.mac set by js/shape.js) */
 html:not(.mac) #row-traybadge { display: none; }
+
+/* the panel outgrew small windows: it scrolls inside the overlay */
+#settings-panel { max-height: calc(100vh - 40px); overflow-y: auto; }
+.set-row > div:first-child { min-width: 0; }
+.set-row .dd, .set-times { flex-shrink: 0; }
+.set-times { display: inline-flex; align-items: center; gap: 4px; color: var(--dim); }
+.set-col { flex-direction: column; align-items: stretch; gap: 6px; }
+.set-line { display: flex; gap: 6px; }
+.set-in {
+  min-width: 0; padding: 4px 7px;
+  background: var(--bg); color: var(--text);
+  border: 1px solid var(--card-edge); border-radius: 8px;
+  font: inherit; font-size: 11px; outline: none;
+  transition: border-color 0.15s;
+}
+.set-line .set-in, .set-times .set-in { flex: 1; }
+html:not([data-theme="light"]) .set-in { color-scheme: dark; } /* the time picker's own icon */
+.set-in:focus { border-color: var(--accent); }
+.set-in.bad { border-color: var(--bad); }

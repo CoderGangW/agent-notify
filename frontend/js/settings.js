@@ -99,6 +99,16 @@ const ddTab = makeDropdown(
   () => enabledAgents().map((a) => ({ v: a.id, label: a.name })),
   (v) => post("/api/settings", { defaultTab: v })
 );
+const ddBadge = makeDropdown(
+  "dd-traybadge",
+  () => ["unread", "running", "off"].map((v) => ({ v, label: t("badge." + v) })),
+  (v) => post("/api/settings", v === "off" ? { disableTrayBadge: true } : { disableTrayBadge: false, badgeRunning: v === "running" })
+);
+const ddNag = makeDropdown(
+  "dd-nag",
+  () => [0, 5, 10, 30].map((v) => ({ v, label: v ? t("set.nag.min").replace("{n}", v) : t("set.nag.off") })),
+  (v) => post("/api/settings", { nagMin: v })
+);
 
 // ---- theme ----
 let themeSetting = "auto";
@@ -169,7 +179,14 @@ function renderSettings(cfg) {
   ddNotify.set(nm);
   updateNotifyDesc(nm);
   $("sw-live").classList.toggle("on", !cfg.disableLiveStatus);
-  $("sw-traybadge").classList.toggle("on", !cfg.disableTrayBadge);
+  ddBadge.set(cfg.disableTrayBadge ? "off" : cfg.badgeRunning ? "running" : "unread");
+  ddNag.set(cfg.nagMin || 0);
+  $("sw-limits").classList.toggle("on", !cfg.disableLimitAlerts);
+  $("sw-ntfybody").classList.toggle("on", !!cfg.ntfyBody);
+  // a field being edited keeps what was typed
+  for (const [id, v] of [["in-quiet-from", cfg.quietFrom], ["in-quiet-to", cfg.quietTo], ["in-ntfy", cfg.ntfyURL]]) {
+    if (document.activeElement !== $(id) && !$(id).classList.contains("bad")) $(id).value = v || "";
+  }
   $("sw-update").classList.toggle("on", !cfg.disableAutoUpdate);
   $("sw-autostart").classList.toggle("on", !cfg.disableAutostart);
 }
@@ -206,7 +223,36 @@ function bindSwitch(id, build) {
   });
 }
 bindSwitch("sw-live", (on) => ({ disableLiveStatus: !on }));
-bindSwitch("sw-traybadge", (on) => ({ disableTrayBadge: !on }));
+bindSwitch("sw-limits", (on) => ({ disableLimitAlerts: !on }));
+bindSwitch("sw-ntfybody", (on) => ({ ntfyBody: on }));
+for (const [id, key] of [["in-quiet-from", "quietFrom"], ["in-quiet-to", "quietTo"]]) {
+  $(id).addEventListener("change", () => post("/api/settings", { [key]: $(id).value }));
+}
+async function saveNtfy() {
+  const r = await fetch("/api/settings", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ ntfyURL: $("in-ntfy").value.trim() }),
+  }).catch(() => null);
+  const ok = !!(r && r.ok);
+  $("in-ntfy").classList.toggle("bad", !ok);
+  return ok;
+}
+$("in-ntfy").addEventListener("change", saveNtfy);
+$("ntfy-test").addEventListener("click", async () => {
+  const b = $("ntfy-test");
+  b.disabled = true;
+  let key = "set.ntfy.bad";
+  if ($("in-ntfy").value.trim() && (await saveNtfy())) {
+    const r = await fetch("/api/ntfy-test", { method: "POST" }).catch(() => null);
+    key = r && r.ok ? "set.ntfy.ok" : "set.ntfy.fail";
+  }
+  b.textContent = t(key);
+  setTimeout(() => {
+    b.textContent = t("set.ntfy.test");
+    b.disabled = false;
+  }, 1800);
+});
 bindSwitch("sw-update", (on) => ({ disableAutoUpdate: !on }));
 bindSwitch("sw-autostart", (on) => ({ autostart: on }));
 $("login-items-btn").addEventListener("click", () => post("/api/login-items"));

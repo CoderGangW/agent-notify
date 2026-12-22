@@ -85,18 +85,25 @@ func notificationText(ev Event) (title, body string) {
 	switch ev.Kind {
 	case "attention":
 		title = "🔔 " + name
+	case "error", "context", "limit":
+		title = "⚠️ " + name
 	default:
 		title = "✅ " + name
 	}
 	body = ev.Message
 	if body == "" {
-		if ev.Kind == "attention" {
-			body = T("notif.attention")
-		} else {
-			body = T("notif.done")
-		}
+		body = kindText(ev.Kind)
 	}
 	return title, body
+}
+
+// kindText says what happened without quoting the conversation.
+func kindText(kind string) string {
+	switch kind {
+	case "attention", "error", "context", "limit":
+		return T("notif." + kind)
+	}
+	return T("notif.done")
 }
 
 func projectName(cwd string) string {

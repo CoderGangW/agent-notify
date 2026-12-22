@@ -31,6 +31,9 @@ type hookInput struct {
 	// Stop: the turn's final reply. The transcript is written async and
 	// may not hold it yet when the hook fires (per the hooks docs).
 	LastAssistantMessage string `json:"last_assistant_message"`
+	NotificationType     string `json:"notification_type"` // Notification: permission_prompt, idle_prompt, …
+	Error                string `json:"error"`             // StopFailure: rate_limit, server_error, …
+	Trigger              string `json:"trigger"`           // PostCompact: auto | manual
 }
 
 // toolDetail condenses a tool_input into a one-line "what is it doing"
@@ -120,9 +123,9 @@ func runHook() {
 		return
 	}
 
-	kind := "done"
-	if in.HookEventName == "Notification" {
-		kind = "attention"
+	kind := claudeEventKind(in)
+	if kind == "" {
+		return
 	}
 
 	info := transcriptInfo(in.TranscriptPath)
@@ -153,11 +156,19 @@ func runHook() {
 	if kind == "attention" {
 		sKind = "waiting"
 	}
-	postSession(sessionUpdate{
-		SessionID: in.SessionID, CWD: in.CWD, Kind: sKind,
-		Activate: activate, Title: title, Branch: info.Branch, Model: info.Model,
-		Mux: mux,
-	})
+	if kind != "context" { // compaction happens mid-turn: the state stands
+		postSession(sessionUpdate{
+			SessionID: in.SessionID, CWD: in.CWD, Kind: sKind,
+			Activate: activate, Title: title, Branch: info.Branch, Model: info.Model,
+			Mux: mux, AtPrompt: in.NotificationType == "idle_prompt",
+		})
+	}
+	if kind == "error" {
+		ev.Message = T("notif.error")
+		if in.Error != "" {
+			ev.Message += " (" + in.Error + ")"
+		}
+	}
 
 	if kind == "done" && ev.Message == "" {
 		last := in.LastAssistantMessage
@@ -167,6 +178,23 @@ func runHook() {
 		ev.Message = condense(last, 180)
 	}
 	deliver(ev)
+}
+
+// claudeEventKind maps a notifying hook event to an Event kind; "" = not
+// worth a notification.
+func claudeEventKind(in hookInput) string {
+	switch in.HookEventName {
+	case "Notification":
+		return "attention"
+	case "StopFailure": // fires instead of Stop when an API error ends the turn
+		return "error"
+	case "PostCompact":
+		if in.Trigger != "auto" {
+			return "" // the user asked for it
+		}
+		return "context"
+	}
+	return "done"
 }
 
 // cleanPrompt drops injected context blocks (<ide_opened_file>…,

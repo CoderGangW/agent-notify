@@ -211,7 +211,11 @@ document.addEventListener("DOMContentLoaded", () => {
       '<div class="ct-r"><i class="sw out"></i>' + t("stats.out") +
       "<b>" + fmtTokens(p.out) + "</b></div>" +
       '<div class="ct-r"><i class="sw in"></i>' + t("stats.in") +
-      "<b>" + fmtTokens(p.in) + "</b></div>";
+      "<b>" + fmtTokens(p.in) + "</b></div>" +
+      (p.turns
+        ? '<div class="ct-r">' + t("stats.tasks") + "<b>" + p.turns + "</b></div>" +
+          '<div class="ct-r">' + t("stats.avg") + "<b>" + fmtDur(Math.round(p.turnSec / p.turns)) + "</b></div>"
+        : "");
     const tw = tip.offsetWidth;
     const cx = ((i + 0.5) / n) * r.width;
     tip.style.left = Math.max(2, Math.min(cx - tw / 2, r.width - tw - 2)) + "px";

@@ -76,7 +76,14 @@ func main() {
 			vs, bundle := vscodeTitle(os.Args[3])
 			fmt.Printf("vscode:  %q (%s)\nnamed:   %q\n", vs, bundle, sessionName(os.Args[3]))
 		}
-	case "stats": // debug: dump usage + limits JSON
+	case "stats": // usage + limits as JSON, or the daily history as one file
+		if len(os.Args) > 2 {
+			if err := exportStats(os.Stdout, os.Args[2]); err != nil {
+				fmt.Fprintln(os.Stderr, err)
+				os.Exit(2)
+			}
+			return
+		}
 		enc := json.NewEncoder(os.Stdout)
 		enc.SetIndent("", "  ")
 		_ = enc.Encode(usage.report())
@@ -95,7 +102,7 @@ func main() {
 	case "version", "--version", "-v":
 		fmt.Println("agent-notify " + version)
 	default:
-		fmt.Fprintln(os.Stderr, "usage: agent-notify [daemon|hook|install|install-codex|uninstall|stats|version]")
+		fmt.Fprintln(os.Stderr, "usage: agent-notify [daemon|hook|install|install-codex|uninstall|stats [--csv|--json]|version]")
 		os.Exit(2)
 	}
 }
